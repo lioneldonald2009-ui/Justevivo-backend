@@ -216,7 +216,7 @@ async function requireUser(req, res, next) {
 }
 
 registerSocialOAuth(app, requireUser);
-registerReferralRoutes(app, requireUser);
+registerReferralRoutes(app, requireUser, limit);
 
 // Formule et consommation d'une personne
 async function getAccount(userId, userEmail) {
@@ -312,7 +312,11 @@ async function activateSasPaySession(userId, sessionId, expectedTransactionId = 
   const paymentId = transactionId || String(session.id);
   const jobId = "saspay_paid_" + paymentId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80);
   const existing = await sbGet("usage?job_id=eq." + encodeURIComponent(jobId) + "&kind=eq.saspay_payment&select=id&limit=1");
-  if (existing.length) return { activated: true, alreadyProcessed: true, plan };
+  if (existing.length) {
+    try { await recordPaidReferral(owner, plan, amount, paymentId); }
+    catch (referralError) { console.error("Commission parrainage non enregistrée :", referralError.message); }
+    return { activated: true, alreadyProcessed: true, plan };
+  }
   const account = await getAccount(owner);
   const now = Date.now();
   const base = account.plan === plan && account.planUntil && new Date(account.planUntil).getTime() > now
