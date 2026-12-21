@@ -57,10 +57,10 @@ export async function recordPaidReferral(userId, plan, amountXof, paymentReferen
   await dbPatch("referrals", "id=" + eq(referral.id), { status: "converted", converted_at: new Date().toISOString() });
 }
 
-export function registerReferralRoutes(app, requireUser) {
+export function registerReferralRoutes(app, requireUser, limit) {
   if (!SB_URL || !SB_SERVICE) throw new Error("Supabase service configuration missing for referrals.");
 
-  app.post("/api/referrals/click", async (req, res) => {
+  app.post("/api/referrals/click", limit("referral-click", 60, 60 * 60 * 1000), async (req, res) => {
     const code = String(req.body?.code || "").trim().toUpperCase();
     if (!/^[A-Z0-9_-]{5,24}$/.test(code)) return res.status(400).json({ error: "Code de parrainage invalide." });
     try {
@@ -152,6 +152,22 @@ export function registerReferralRoutes(app, requireUser) {
     } catch (error) {
       console.error("Referral admin:", error.message);
       return res.status(503).json({ error: "Impossible de charger les données administrateur." });
+    }
+  });
+
+  app.patch("/api/referrals/admin/commissions/:id", requireUser, async (req, res) => {
+    if (!req.user.isAdmin) return res.status(403).json({ error: "Accès administrateur requis." });
+    const status = String(req.body?.status || "");
+    if (!["pending", "approved", "paid", "cancelled"].includes(status)) {
+      return res.status(400).json({ error: "Statut de commission invalide." });
+    }
+    try {
+      const patch = { status, paid_at: status === "paid" ? new Date().toISOString() : null };
+      await dbPatch("referral_commissions", "id=" + eq(req.params.id), patch);
+      return res.json({ success: true, status });
+    } catch (error) {
+      console.error("Referral commission update:", error.message);
+      return res.status(503).json({ error: "Impossible de mettre à jour cette commission." });
     }
   });
 }
