@@ -9,6 +9,7 @@ import dotenv from "dotenv";
 import crypto from "crypto";
 import { assembleGeneratedVideos } from "./ai-video-assembly.js";
 import { registerSocialOAuth } from "./social-oauth.js";
+import { registerReferralRoutes, recordPaidReferral } from "./referrals.js";
 import { parseSubtitleText, serializeSubtitleText, inspectSubtitleStreams, extractSubtitleStream, removeSubtitleStreams, replaceBurnedInSubtitles, extractFramesForSubtitleOcr } from "./subtitle-tools.js";
 
 dotenv.config();
@@ -215,6 +216,7 @@ async function requireUser(req, res, next) {
 }
 
 registerSocialOAuth(app, requireUser);
+registerReferralRoutes(app, requireUser, limit);
 
 // Formule et consommation d'une personne
 async function getAccount(userId, userEmail) {
@@ -310,7 +312,11 @@ async function activateSasPaySession(userId, sessionId, expectedTransactionId = 
   const paymentId = transactionId || String(session.id);
   const jobId = "saspay_paid_" + paymentId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80);
   const existing = await sbGet("usage?job_id=eq." + encodeURIComponent(jobId) + "&kind=eq.saspay_payment&select=id&limit=1");
-  if (existing.length) return { activated: true, alreadyProcessed: true, plan };
+  if (existing.length) {
+    try { await recordPaidReferral(owner, plan, amount, paymentId); }
+    catch (referralError) { console.error("Commission parrainage non enregistrée :", referralError.message); }
+    return { activated: true, alreadyProcessed: true, plan };
+  }
   const account = await getAccount(owner);
   const now = Date.now();
   const base = account.plan === plan && account.planUntil && new Date(account.planUntil).getTime() > now
@@ -318,6 +324,8 @@ async function activateSasPaySession(userId, sessionId, expectedTransactionId = 
   const until = new Date(base + 30 * 86400000).toISOString();
   await sbPatch("profiles?user_id=eq." + encodeURIComponent(owner), { plan, plan_until: until });
   await sbInsert("usage", { user_id: owner, job_id: jobId, kind: "saspay_payment", seconds: 0 });
+  try { await recordPaidReferral(owner, plan, amount, paymentId); }
+  catch (referralError) { console.error("Commission parrainage non enregistrée :", referralError.message); }
   if (metadata.campaign === "NOVDEC2026_60") {
     try { await sbInsert("jv_promo_claims", { campaign: "NOVDEC2026_60", user_id: owner, plan }); }
     catch (error) {
