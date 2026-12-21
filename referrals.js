@@ -86,6 +86,8 @@ export function registerReferralRoutes(app, requireUser, limit) {
           return res.status(201).json({ success: true, partner: { code, status: "active", commission_rate_bps: DEFAULT_RATE_BPS } });
         } catch (error) {
           if (error.status !== 409) throw error;
+          const concurrent = await dbGet("referral_partners", "user_id=" + eq(req.user.id) + "&select=code,status,commission_rate_bps&limit=1");
+          if (concurrent.length) return res.json({ success: true, partner: concurrent[0] });
         }
       }
       throw new Error("Impossible de générer un code unique.");
