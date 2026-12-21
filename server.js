@@ -9,6 +9,7 @@ import dotenv from "dotenv";
 import crypto from "crypto";
 import { assembleGeneratedVideos } from "./ai-video-assembly.js";
 import { registerSocialOAuth } from "./social-oauth.js";
+import { registerReferralRoutes, recordPaidReferral } from "./referrals.js";
 import { parseSubtitleText, serializeSubtitleText, inspectSubtitleStreams, extractSubtitleStream, removeSubtitleStreams, replaceBurnedInSubtitles, extractFramesForSubtitleOcr } from "./subtitle-tools.js";
 
 dotenv.config();
@@ -215,6 +216,7 @@ async function requireUser(req, res, next) {
 }
 
 registerSocialOAuth(app, requireUser);
+registerReferralRoutes(app, requireUser);
 
 // Formule et consommation d'une personne
 async function getAccount(userId, userEmail) {
@@ -318,6 +320,8 @@ async function activateSasPaySession(userId, sessionId, expectedTransactionId = 
   const until = new Date(base + 30 * 86400000).toISOString();
   await sbPatch("profiles?user_id=eq." + encodeURIComponent(owner), { plan, plan_until: until });
   await sbInsert("usage", { user_id: owner, job_id: jobId, kind: "saspay_payment", seconds: 0 });
+  try { await recordPaidReferral(owner, plan, amount, paymentId); }
+  catch (referralError) { console.error("Commission parrainage non enregistrée :", referralError.message); }
   if (metadata.campaign === "NOVDEC2026_60") {
     try { await sbInsert("jv_promo_claims", { campaign: "NOVDEC2026_60", user_id: owner, plan }); }
     catch (error) {
