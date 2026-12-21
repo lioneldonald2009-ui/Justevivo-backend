@@ -78,6 +78,7 @@ export function registerReferralRoutes(app, requireUser, limit) {
     try {
       const existing = await dbGet("referral_partners", "user_id=" + eq(req.user.id) + "&select=code,status,commission_rate_bps&limit=1");
       if (existing.length) return res.json({ success: true, partner: existing[0] });
+      return res.status(402).json({ error: "Payez les frais uniques de 2 850 FCFA pour activer votre espace partenaire.", code: "REFERRAL_PAYMENT_REQUIRED" });
       let code = "";
       for (let attempt = 0; attempt < 5; attempt++) {
         code = "JV" + crypto.randomBytes(5).toString("hex").toUpperCase();
@@ -94,6 +95,75 @@ export function registerReferralRoutes(app, requireUser, limit) {
     } catch (error) {
       console.error("Referral enrollment:", error.message);
       return res.status(503).json({ error: "Impossible d'activer votre espace partenaire pour le moment." });
+    }
+  });
+
+
+  // Activation partenaire : paiement unique de 2 850 FCFA vérifié auprès de SasPay.
+  app.post("/api/referrals/pay/create", requireUser, async (req, res) => {
+    const apiKey = String(process.env.SASPAY_API_KEY || "").trim();
+    const environment = String(process.env.SASPAY_ENVIRONMENT || "sandbox").trim().toLowerCase();
+    const base = environment === "live" ? "https://api.saspay.me/api/v1" : "https://sandbox-api.saspay.me/api/v1";
+    if (!apiKey || !String(process.env.SASPAY_WEBHOOK_SECRET || "").trim()) return res.status(503).json({ error: "Le paiement SasPay n'est pas configuré." });
+    try {
+      const existing = await dbGet("referral_partners", "user_id=" + eq(req.user.id) + "&select=code,status&limit=1");
+      if (existing.length) return res.json({ success: true, alreadyActive: true, partner: existing[0] });
+      const response = await fetch(base + "/checkout-sessions/", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          amount: "2850.00", currency: "XOF", description: "JUSTEVIVO - Activation partenaire parrainage",
+          country: "BJ", customer_email: req.user.email,
+          customer_name: String(req.user.email || "Partenaire JUSTEVIVO").split("@")[0],
+          return_url: String(process.env.SITE_URL || "https://justevivo.pages.dev/").replace(/\\/$/, "") + "/?payment=referral-return",
+          metadata: { app: "justevivo", user_id: req.user.id, campaign: "referral_partner", amount_xof: "2850" }
+        })
+      });
+      const payload = await response.json().catch(() => ({}));
+      const session = payload && payload.data && typeof payload.data === "object" ? payload.data : payload;
+      if (!response.ok) throw new Error("SasPay " + response.status);
+      if (!session.id || !String(session.checkout_url || "").startsWith("https://")) throw new Error("Réponse SasPay incomplète");
+      return res.json({ success: true, checkoutUrl: session.checkout_url, sessionId: session.id });
+    } catch (error) {
+      console.error("Referral payment create:", error.message);
+      return res.status(502).json({ error: "Impossible de créer le paiement partenaire. Réessayez." });
+    }
+  });
+
+  app.post("/api/referrals/pay/confirm", requireUser, async (req, res) => {
+    const apiKey = String(process.env.SASPAY_API_KEY || "").trim();
+    const environment = String(process.env.SASPAY_ENVIRONMENT || "sandbox").trim().toLowerCase();
+    const base = environment === "live" ? "https://api.saspay.me/api/v1" : "https://sandbox-api.saspay.me/api/v1";
+    if (!apiKey || !String(process.env.SASPAY_WEBHOOK_SECRET || "").trim()) return res.status(503).json({ error: "Le paiement SasPay n'est pas configuré." });
+    const sessionId = String(req.body?.sessionId || "").trim();
+    if (!/^[0-9a-f-]{36}$/i.test(sessionId)) return res.status(400).json({ error: "Référence de paiement invalide." });
+    try {
+      const response = await fetch(base + "/checkout-sessions/" + encodeURIComponent(sessionId) + "/", { headers: { Authorization: "Bearer " + apiKey }, signal: AbortSignal.timeout(15000) });
+      const payload = await response.json().catch(() => ({}));
+      const session = payload && payload.data && typeof payload.data === "object" ? payload.data : payload;
+      const metadata = session.metadata || {};
+      if (!response.ok || String(metadata.user_id || "") !== req.user.id || metadata.campaign !== "referral_partner" ||
+          session.status !== "PAID" || session.currency !== "XOF" || Number(session.amount) !== 2850 || Number(metadata.amount_xof) !== 2850) {
+        return res.status(402).json({ error: "Paiement non confirmé. Votre espace partenaire reste verrouillé." });
+      }
+      const existing = await dbGet("referral_partners", "user_id=" + eq(req.user.id) + "&select=code,status,commission_rate_bps&limit=1");
+      if (existing.length) return res.json({ success: true, partner: existing[0] });
+      let code = "";
+      for (let attempt = 0; attempt < 5; attempt++) {
+        code = "JV" + crypto.randomBytes(5).toString("hex").toUpperCase();
+        try {
+          await dbPost("referral_partners", { user_id: req.user.id, code, status: "active", commission_rate_bps: DEFAULT_RATE_BPS });
+          return res.status(201).json({ success: true, partner: { code, status: "active", commission_rate_bps: DEFAULT_RATE_BPS } });
+        } catch (error) {
+          if (error.status !== 409) throw error;
+          const concurrent = await dbGet("referral_partners", "user_id=" + eq(req.user.id) + "&select=code,status,commission_rate_bps&limit=1");
+          if (concurrent.length) return res.json({ success: true, partner: concurrent[0] });
+        }
+      }
+      throw new Error("Impossible de générer un code partenaire unique.");
+    } catch (error) {
+      console.error("Referral payment confirmation:", error.message);
+      return res.status(502).json({ error: "Vérification du paiement impossible pour le moment." });
     }
   });
 
