@@ -115,7 +115,7 @@ export function registerReferralRoutes(app, requireUser, limit) {
           amount: "2850.00", currency: "XOF", description: "JUSTEVIVO - Activation partenaire parrainage",
           country: "BJ", customer_email: req.user.email,
           customer_name: String(req.user.email || "Partenaire JUSTEVIVO").split("@")[0],
-          return_url: String(process.env.SITE_URL || "https://justevivo.pages.dev/").replace(/\\/$/, "") + "/?payment=referral-return",
+          return_url: String(process.env.SITE_URL || "https://justevivo.pages.dev/").replace(/\/$/, "") + "/?payment=referral-return",
           metadata: { app: "justevivo", user_id: req.user.id, campaign: "referral_partner", amount_xof: "2850" }
         })
       });
