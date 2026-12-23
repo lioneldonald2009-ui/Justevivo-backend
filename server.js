@@ -10,6 +10,7 @@ import crypto from "crypto";
 import { assembleGeneratedVideos } from "./ai-video-assembly.js";
 import { registerSocialOAuth } from "./social-oauth.js";
 import { registerReferralRoutes, recordPaidReferral } from "./referrals.js";
+import { registerPayoutRoutes } from "./payout-routes.js";
 import { parseSubtitleText, serializeSubtitleText, inspectSubtitleStreams, extractSubtitleStream, removeSubtitleStreams, replaceBurnedInSubtitles, extractFramesForSubtitleOcr } from "./subtitle-tools.js";
 
 dotenv.config();
@@ -217,6 +218,7 @@ async function requireUser(req, res, next) {
 
 registerSocialOAuth(app, requireUser);
 registerReferralRoutes(app, requireUser, limit);
+registerPayoutRoutes(app, requireUser);
 
 // Formule et consommation d'une personne
 async function getAccount(userId, userEmail) {
