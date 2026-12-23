@@ -47,12 +47,19 @@ export function registerPayoutRoutes(app, requireUser) {
     const required=method==="mobile_money"?["phone","operator","account_holder"]:method==="bank_transfer"?["account_holder","bank_name"]:["email"];
     if(required.some(k=>!clean[k])||(method==="paypal"&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean.email))) return res.status(400).json({error:"Complétez les coordonnées obligatoires."});
     try{
-      const p=await get("referral_partners","user_id="+eq(req.user.id)+"&select=user_id,status&limit=1");
-      if(!p.length||p[0].status!=="active")return res.status(403).json({error:"Compte partenaire actif requis."});
-      // Clear existing defaults before inserting; the unique partial index is the final concurrency guard.
-      await patch("partner_payout_methods","partner_user_id="+eq(req.user.id)+"&is_default=eq.true",{is_default:false});
-      const rows=await post("partner_payout_methods",{partner_user_id:req.user.id,country_code:country,method,details:clean,is_default:true});
-      return res.status(201).json({success:true,method:rows[0]});
+      const r=await fetch(SB_URL+"/rest/v1/rpc/save_partner_payout_method",{
+        method:"POST",headers:h(),body:JSON.stringify({
+          p_partner_user_id:req.user.id,p_country_code:country,p_method:method,p_details:clean
+        })
+      });
+      const data=await r.json().catch(()=>null);
+      if(!r.ok){
+        const message=String(data?.message||data?.details||"");
+        if(r.status===401||r.status===403)return res.status(403).json({error:message||"Compte partenaire actif requis."});
+        if(r.status===400||r.status===409||r.status===422)return res.status(400).json({error:message||"Coordonnées invalides."});
+        throw new Error("Payout method RPC failed: "+r.status);
+      }
+      return res.status(201).json({success:true,method:data});
     }catch(e){console.error("Payout method:",e.message);return res.status(503).json({error:"Impossible d'enregistrer ce moyen de retrait. Réessayez."});}
   });
   app.post("/api/referrals/payout/withdraw",requireUser,async(req,res)=>{
